@@ -31,3 +31,21 @@ ZIG="$zig" cargo build --release
 mkdir -p "$HOME/.local/bin"
 install -m755 target/release/herdr "$HOME/.local/bin/herdr"
 "$HOME/.local/bin/herdr" --version
+
+# Hand the running server over to the new build: panes and zellij sessions stay up, then the
+# zellij Claudes are re-registered (herdr does not carry them over). Reopen the herdr window
+# to pick up changes in the client itself.
+sock="$HOME/.config/herdr/herdr.sock"
+ping='{"id":"b","method":"ping","params":{}}'
+if command -v socat >/dev/null &&
+  printf '%s\n' "$ping" | timeout 3 socat - "UNIX-CONNECT:$sock" 2>/dev/null | grep -q '"live_handoff":true'; then
+  printf '{"id":"b","method":"server.live_handoff","params":{"import_exe":"%s"}}\n' \
+    "$HOME/.local/bin/herdr" | timeout 60 socat - "UNIX-CONNECT:$sock"
+  echo
+  for _ in $(seq 30); do
+    printf '%s\n' "$ping" | timeout 2 socat - "UNIX-CONNECT:$sock" 2>/dev/null | grep -q pong && break
+    sleep 1
+  done
+  sleep 2
+  HERDR_BIN_PATH="$HOME/.local/bin/herdr" "$HOME/.local/bin/herdr-zj-announce"
+fi

@@ -68,6 +68,8 @@ herdr_pane() {
       END { for (i in users) if (index(users[i], srv)) { p=peer[i];
               if ((p in users) && !index(users[p], srv)) print users[p] } }' \
       | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+    # Another zellij server can share a socket pair with this one; it is not a client.
+    tr '\0' ' ' < "/proc/$zc/cmdline" 2>/dev/null | grep -q -- '--server ' && continue
     p="$(tr '\0' '\n' < "/proc/$zc/environ" 2>/dev/null | sed -n 's/^HERDR_PANE_ID=//p')"
     [ -n "$p" ] && { echo "$p"; return 0; }
   done

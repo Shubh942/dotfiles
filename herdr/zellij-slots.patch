@@ -1,7 +1,7 @@
 From f26a35214eb431fb6206e200dfd14649999b19a9 Mon Sep 17 00:00:00 2001
 From: Shubh Mehta <shubhmehta942@gmail.com>
 Date: Thu, 19 Nov 2026 13:46:58 +0530
-Subject: [PATCH 1/4] zellij slots: sub-agents, working spinner, zellij focus
+Subject: [PATCH 1/5] zellij slots: sub-agents, working spinner, zellij focus
  sync, restore after reboot
 
 ---
@@ -1298,7 +1298,7 @@ index 3fd45fca..43732a1c 100644
 From a29d6d63049187f2496b10a76b696e73e091f7e2 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:14:08 +0530
-Subject: [PATCH 2/4] agent resume: set HERDR_RESUMING=1 in the shell the
+Subject: [PATCH 2/5] agent resume: set HERDR_RESUMING=1 in the shell the
  resume command is typed into
 
 So a shell rc that auto-starts something (zellij) can skip it there.
@@ -1330,7 +1330,7 @@ index f088138c..21b6a3fe 100644
 From 9cad31de9fa0784a78a49cb9e77e7ea7c61af32a Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:48:20 +0530
-Subject: [PATCH 3/4] Next/previous agent: step from the focused sub-agent
+Subject: [PATCH 3/5] Next/previous agent: step from the focused sub-agent
 
 Sub-agents are listed as pane#slot, so matching the focused pane id never
 found the current one and the keys always jumped to the first or last agent.
@@ -1425,7 +1425,7 @@ index df09f464..18d369d3 100644
 From f035d87038a07d9bacac41fd5c542c7ecb459634 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 02:56:36 +0530
-Subject: [PATCH 4/4] Sidebar: highlight finished agents until looked at
+Subject: [PATCH 4/5] Sidebar: highlight finished agents until looked at
 
 A finished, unseen agent row gets a teal bar and name. The focused
 zellij slot counts as seen when its pane is on screen, both when it
@@ -1556,6 +1556,96 @@ index e9229052..277e0a4c 100644
 +        assert!(terminal.mark_focused_sub_agent_seen());
 +        assert!(terminal.sub_agents()["a"].seen);
 +        assert!(!terminal.sub_agents()["b"].seen);
++    }
+ }
+-- 
+2.56.1
+
+
+From 9a853477b45dad2f8a7a958789d2172841faf766 Mon Sep 17 00:00:00 2001
+From: "shubh.m@even.in" <shubhmehta942@gmail.com>
+Date: Sun, 29 Nov 2026 03:34:55 +0530
+Subject: [PATCH 5/5] Agent list: a pane hosting sub-agents is listed through
+ them only
+
+After a live handoff the pane keeps the agent label from its reported
+resume and showed up as an extra idle agent next to its sub-agents.
+---
+ src/app/agents.rs | 58 ++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 55 insertions(+), 3 deletions(-)
+
+diff --git a/src/app/agents.rs b/src/app/agents.rs
+index 888eb37e..92519a42 100644
+--- a/src/app/agents.rs
++++ b/src/app/agents.rs
+@@ -28,9 +28,14 @@ impl App {
+             .flat_map(|(ws_idx, ws)| {
+                 ws.tabs.iter().flat_map(move |tab| {
+                     tab.layout.pane_ids().into_iter().flat_map(move |pane_id| {
+-                        self.agent_info(ws_idx, pane_id)
+-                            .into_iter()
+-                            .chain(self.sub_agent_infos(ws_idx, pane_id))
++                        // A pane hosting sub-agents is listed through them only.
++                        let subs = self.sub_agent_infos(ws_idx, pane_id);
++                        let own = if subs.is_empty() {
++                            self.agent_info(ws_idx, pane_id)
++                        } else {
++                            None
++                        };
++                        own.into_iter().chain(subs)
+                     })
+                 })
+             })
+@@ -555,4 +560,51 @@ mod tests {
+             assert!(!valid_agent_name(name), "expected {name:?} to be invalid");
+         }
+     }
++
++    #[tokio::test]
++    async fn pane_with_sub_agents_lists_only_the_sub_agents() {
++        use crate::detect::{Agent, AgentState};
++        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
++        let mut app = crate::app::App::new(
++            &crate::config::Config::default(),
++            crate::app::AppPolicy::TEST,
++            None,
++            api_rx,
++            crate::api::EventHub::default(),
++        );
++        app.state.workspaces = vec![crate::workspace::Workspace::test_new("one")];
++        app.state.active = Some(0);
++        app.state.ensure_test_terminals();
++        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
++        let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
++            .attached_terminal_id
++            .clone();
++        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
++        terminal.detected_agent = Some(Agent::Claude);
++        terminal.state = AgentState::Idle;
++        assert_eq!(app.collect_agent_infos().len(), 1);
++
++        let terminal = app.state.terminals.get_mut(&terminal_id).unwrap();
++        for slot in ["0", "1"] {
++            terminal.report_sub_agent(
++                slot,
++                crate::terminal::SubAgentReport {
++                    source: "test".into(),
++                    agent_label: "claude".into(),
++                    state: AgentState::Idle,
++                    title: None,
++                    display_agent: None,
++                    focus_argv: None,
++                    seq: Some(1),
++                },
++                || 1,
++            );
++        }
++        let slots: Vec<_> = app
++            .collect_agent_infos()
++            .into_iter()
++            .map(|agent| agent.slot)
++            .collect();
++        assert_eq!(slots, vec![Some("0".to_string()), Some("1".to_string())]);
 +    }
  }
 -- 

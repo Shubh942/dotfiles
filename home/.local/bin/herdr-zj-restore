@@ -8,6 +8,7 @@ saved="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-zj/$name"
 
 # Still running (herdr restarted, laptop did not): just reattach.
 if zellij list-sessions -n 2>/dev/null | grep -v EXITED | grep -q "^$name "; then
+  [ -n "${HERDR_PANE_ID:-}" ] && herdr-zj-announce "$name" "$HERDR_PANE_ID" &
   exec zellij attach "$name"
 fi
 

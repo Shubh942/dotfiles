@@ -1,0 +1,30 @@
+#!/bin/sh
+# Re-registers the running Claudes of zellij sessions with herdr, which forgets them when its
+# server restarts or hands off to a new build.
+# Usage: herdr-zj-announce [zellij-session [herdr-pane]]   (no session: all of them)
+
+sessions="${1:-*}"
+target="${2:-}"
+H="${HERDR_BIN_PATH:-herdr}"
+[ -x "${H%/*}/herdr" ] && H="${H%/*}/herdr"
+run="${XDG_RUNTIME_DIR:-/tmp}/herdr-zj"
+saved="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-zj"
+
+for dir in "$run"/$sessions; do
+  [ -d "$dir" ] || continue
+  name="${dir##*/}"
+  live="$(zellij -s "$name" action list-panes 2>/dev/null)" || continue
+  for f in "$dir"/state-*; do
+    [ -f "$f" ] || continue
+    slot="${f##*/state-}"
+    printf '%s\n' "$live" | grep -q "^terminal_$slot " || { rm -f "$f" "$dir/pane-$slot"; continue; }
+    pane="${target:-$(cat "$dir/pane-$slot" 2>/dev/null)}"
+    [ -n "$pane" ] || continue
+    echo "$pane" > "$dir/pane-$slot"
+    title="$(jq -r '.title // empty' "$saved/$name/$slot.json" 2>/dev/null)"
+    set -- pane report-sub-agent "$pane" --slot "$slot" --source zellij-claude --agent claude \
+      --state "$(cat "$f")" --seq "$(date +%s%N)" --pane-resume "herdr-zj-restore $name"
+    [ -n "$title" ] && set -- "$@" --title "$title" --display-agent "$title"
+    timeout 3 "$H" "$@" -- zellij -s "$name" action focus-pane-id "terminal_$slot" >/dev/null 2>&1
+  done
+done
