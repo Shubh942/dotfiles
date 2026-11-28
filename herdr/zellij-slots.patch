@@ -1,7 +1,7 @@
 From f26a35214eb431fb6206e200dfd14649999b19a9 Mon Sep 17 00:00:00 2001
 From: Shubh Mehta <shubhmehta942@gmail.com>
 Date: Thu, 19 Nov 2026 13:46:58 +0530
-Subject: [PATCH 1/3] zellij slots: sub-agents, working spinner, zellij focus
+Subject: [PATCH 1/4] zellij slots: sub-agents, working spinner, zellij focus
  sync, restore after reboot
 
 ---
@@ -1298,7 +1298,7 @@ index 3fd45fca..43732a1c 100644
 From a29d6d63049187f2496b10a76b696e73e091f7e2 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:14:08 +0530
-Subject: [PATCH 2/3] agent resume: set HERDR_RESUMING=1 in the shell the
+Subject: [PATCH 2/4] agent resume: set HERDR_RESUMING=1 in the shell the
  resume command is typed into
 
 So a shell rc that auto-starts something (zellij) can skip it there.
@@ -1330,7 +1330,7 @@ index f088138c..21b6a3fe 100644
 From 9cad31de9fa0784a78a49cb9e77e7ea7c61af32a Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:48:20 +0530
-Subject: [PATCH 3/3] Next/previous agent: step from the focused sub-agent
+Subject: [PATCH 3/4] Next/previous agent: step from the focused sub-agent
 
 Sub-agents are listed as pane#slot, so matching the focused pane id never
 found the current one and the keys always jumped to the first or last agent.
@@ -1418,6 +1418,146 @@ index df09f464..18d369d3 100644
 +        );
 +    }
 +}
+-- 
+2.56.1
+
+
+From f035d87038a07d9bacac41fd5c542c7ecb459634 Mon Sep 17 00:00:00 2001
+From: "shubh.m@even.in" <shubhmehta942@gmail.com>
+Date: Sun, 29 Nov 2026 02:56:36 +0530
+Subject: [PATCH 4/4] Sidebar: highlight finished agents until looked at
+
+A finished, unseen agent row gets a teal bar and name. The focused
+zellij slot counts as seen when its pane is on screen, both when it
+finishes there and when its tab becomes active.
+---
+ src/app/actions.rs                |  3 +++
+ src/app/api/sub_agents.rs         |  7 +++++++
+ src/client/shell/agent_sidebar.rs | 18 +++++++++++++-----
+ src/terminal/sub_agents.rs        | 30 ++++++++++++++++++++++++++++++
+ 4 files changed, 53 insertions(+), 5 deletions(-)
+
+diff --git a/src/app/actions.rs b/src/app/actions.rs
+index f01dd05b..3debda8b 100644
+--- a/src/app/actions.rs
++++ b/src/app/actions.rs
+@@ -468,6 +468,9 @@ impl AppState {
+                 pane.seen = true;
+                 changed = true;
+             }
++            if let Some(terminal) = self.terminals.get_mut(&pane.attached_terminal_id) {
++                changed |= terminal.mark_focused_sub_agent_seen();
++            }
+         }
+         changed
+     }
+diff --git a/src/app/api/sub_agents.rs b/src/app/api/sub_agents.rs
+index d97bde7e..a35399f4 100644
+--- a/src/app/api/sub_agents.rs
++++ b/src/app/api/sub_agents.rs
+@@ -76,6 +76,10 @@ impl App {
+             agent: agent_label.clone(),
+             argv,
+         });
++        let watching = crate::app::actions::active_tab_suppresses_notifications(
++            self.state.pane_is_in_active_tab(ws_idx, pane_id),
++            self.state.outer_terminal_focus,
++        );
+         let next_seq = &mut self.state.next_agent_state_change_seq;
+         let Some(terminal) = self.state.terminals.get_mut(&terminal_id) else {
+             return super::panes::pane_not_found(id, &params.pane_id);
+@@ -112,6 +116,9 @@ impl App {
+         if focused && terminal.focused_sub_agent() != Some(params.slot.as_str()) {
+             changed |= terminal.focus_sub_agent(&params.slot).is_some();
+         }
++        if watching {
++            changed |= terminal.mark_focused_sub_agent_seen();
++        }
+         if resume_changed {
+             self.state.mark_session_dirty();
+             self.schedule_session_save();
+diff --git a/src/client/shell/agent_sidebar.rs b/src/client/shell/agent_sidebar.rs
+index e43ab8cc..75a4b17a 100644
+--- a/src/client/shell/agent_sidebar.rs
++++ b/src/client/shell/agent_sidebar.rs
+@@ -330,7 +330,12 @@ pub(super) fn render_agent_row(
+     } else {
+         Style::default()
+     };
+-    let name_style = if row.focused {
++    let done = row.status == crate::api::schema::AgentStatus::Done && !row.focused;
++    let name_style = if done {
++        Style::default()
++            .fg(palette.teal)
++            .add_modifier(Modifier::BOLD)
++    } else if row.focused {
+         Style::default()
+             .fg(palette.text)
+             .add_modifier(Modifier::BOLD)
+@@ -366,10 +371,13 @@ pub(super) fn render_agent_row(
+             palette,
+             rect.width.saturating_sub(indent as u16) as usize,
+         ));
+-        Paragraph::new(Line::from(spans)).style(row_style).render(
+-            Rect::new(rect.x, rect.y + index as u16, rect.width, 1),
+-            buffer,
+-        );
++        let line_rect = Rect::new(rect.x, rect.y + index as u16, rect.width, 1);
++        Paragraph::new(Line::from(spans))
++            .style(row_style)
++            .render(line_rect, buffer);
++        if done {
++            put_text(buffer, line_rect.x, line_rect.y, 1, "▌", status_style);
++        }
+     }
+ }
+ 
+diff --git a/src/terminal/sub_agents.rs b/src/terminal/sub_agents.rs
+index e9229052..277e0a4c 100644
+--- a/src/terminal/sub_agents.rs
++++ b/src/terminal/sub_agents.rs
+@@ -126,6 +126,20 @@ impl TerminalState {
+         Some(agent.focus_argv.clone())
+     }
+ 
++    /// Marks the focused slot seen, as it is what the pane shows.
++    pub fn mark_focused_sub_agent_seen(&mut self) -> bool {
++        let Some(slot) = self.focused_sub_agent.clone() else {
++            return false;
++        };
++        match self.sub_agents.get_mut(&slot) {
++            Some(agent) if !agent.seen => {
++                agent.seen = true;
++                true
++            }
++            _ => false,
++        }
++    }
++
+     /// The terminal's own state plus each sub-agent's, for attention rollups.
+     pub fn attention_states(
+         &self,
+@@ -216,4 +230,20 @@ mod tests {
+         terminal.focus_sub_agent("a");
+         assert!(terminal.sub_agents()["a"].seen);
+     }
++
++    #[test]
++    fn only_the_focused_slot_is_marked_seen() {
++        let mut terminal = terminal();
++        for slot in ["a", "b"] {
++            terminal.report_sub_agent(slot, report(AgentState::Working, 1), || 1);
++            terminal.report_sub_agent(slot, report(AgentState::Idle, 2), || 2);
++        }
++        assert!(!terminal.mark_focused_sub_agent_seen());
++        terminal.focus_sub_agent("a");
++        terminal.report_sub_agent("a", report(AgentState::Working, 3), || 3);
++        terminal.report_sub_agent("a", report(AgentState::Idle, 4), || 4);
++        assert!(terminal.mark_focused_sub_agent_seen());
++        assert!(terminal.sub_agents()["a"].seen);
++        assert!(!terminal.sub_agents()["b"].seen);
++    }
+ }
 -- 
 2.56.1
 
