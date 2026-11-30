@@ -1,7 +1,7 @@
 From f26a35214eb431fb6206e200dfd14649999b19a9 Mon Sep 17 00:00:00 2001
 From: Shubh Mehta <shubhmehta942@gmail.com>
 Date: Thu, 19 Nov 2026 13:46:58 +0530
-Subject: [PATCH 1/7] zellij slots: sub-agents, working spinner, zellij focus
+Subject: [PATCH 1/8] zellij slots: sub-agents, working spinner, zellij focus
  sync, restore after reboot
 
 ---
@@ -1298,7 +1298,7 @@ index 3fd45fca..43732a1c 100644
 From a29d6d63049187f2496b10a76b696e73e091f7e2 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:14:08 +0530
-Subject: [PATCH 2/7] agent resume: set HERDR_RESUMING=1 in the shell the
+Subject: [PATCH 2/8] agent resume: set HERDR_RESUMING=1 in the shell the
  resume command is typed into
 
 So a shell rc that auto-starts something (zellij) can skip it there.
@@ -1330,7 +1330,7 @@ index f088138c..21b6a3fe 100644
 From 9cad31de9fa0784a78a49cb9e77e7ea7c61af32a Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:48:20 +0530
-Subject: [PATCH 3/7] Next/previous agent: step from the focused sub-agent
+Subject: [PATCH 3/8] Next/previous agent: step from the focused sub-agent
 
 Sub-agents are listed as pane#slot, so matching the focused pane id never
 found the current one and the keys always jumped to the first or last agent.
@@ -1425,7 +1425,7 @@ index df09f464..18d369d3 100644
 From f035d87038a07d9bacac41fd5c542c7ecb459634 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 02:56:36 +0530
-Subject: [PATCH 4/7] Sidebar: highlight finished agents until looked at
+Subject: [PATCH 4/8] Sidebar: highlight finished agents until looked at
 
 A finished, unseen agent row gets a teal bar and name. The focused
 zellij slot counts as seen when its pane is on screen, both when it
@@ -1565,7 +1565,7 @@ index e9229052..277e0a4c 100644
 From 9a853477b45dad2f8a7a958789d2172841faf766 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 03:34:55 +0530
-Subject: [PATCH 5/7] Agent list: a pane hosting sub-agents is listed through
+Subject: [PATCH 5/8] Agent list: a pane hosting sub-agents is listed through
  them only
 
 After a live handoff the pane keeps the agent label from its reported
@@ -1655,7 +1655,7 @@ index 888eb37e..92519a42 100644
 From edbb2a974e74933b2dd135ffc79eefee9e1d1db4 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Mon, 30 Nov 2026 13:28:35 +0530
-Subject: [PATCH 6/7] Client: keep the server's done status for sub-agents
+Subject: [PATCH 6/8] Client: keep the server's done status for sub-agents
 
 The client re-derives done from completions it observes per pane, and
 sub-agents never appear in those, so every finished zellij Claude was
@@ -1705,7 +1705,7 @@ index 1ebcd35d..b575b4f2 100644
 From ceb3d19d5c6a053745d8a9dc43b76f1c7ca385a1 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Mon, 30 Nov 2026 22:52:58 +0530
-Subject: [PATCH 7/7] Agent sidebar: number each row by its focus_agent index
+Subject: [PATCH 7/8] Agent sidebar: number each row by its focus_agent index
 
 The number matches the indexed focus_agent binding, so a row can be
 jumped to directly.
@@ -1802,6 +1802,171 @@ index 18d369d3..b8f54748 100644
      assert_eq!(
          state
              .hits
+-- 
+2.56.1
+
+
+From 5977bc0f3972a515261dc7852b609ca50e46642f Mon Sep 17 00:00:00 2001
+From: "shubh.m@even.in" <shubhmehta942@gmail.com>
+Date: Mon, 30 Nov 2026 22:59:50 +0530
+Subject: [PATCH 8/8] focus_agent: digits typed within 2s form one agent number
+
+Ctrl+2 jumps to agent 2 at once; Ctrl+2 again within two seconds moves
+on to agent 22. Ctrl+0 extends a number (10, 20) and does nothing alone.
+A digit that would pass the last agent starts a new number.
+---
+ src/client/shell/input.rs                     | 50 +++++++++++++++++++
+ src/client/shell/state.rs                     |  3 ++
+ .../tests/agents_worktrees_notifications.rs   | 50 +++++++++++++++++++
+ 3 files changed, 103 insertions(+)
+
+diff --git a/src/client/shell/input.rs b/src/client/shell/input.rs
+index ee92d590..ebee83be 100644
+--- a/src/client/shell/input.rs
++++ b/src/client/shell/input.rs
+@@ -670,6 +670,15 @@ impl ClientShellState {
+ 
+         match self.mode {
+             ClientShellMode::Terminal => {
++                if let Some(index) = self.typed_agent_index(key) {
++                    self.record_binding(
++                        crate::input::KeybindMatch::Action(
++                            crate::input::KeybindAction::FocusAgent(index),
++                        ),
++                        outcome,
++                    );
++                    return None;
++                }
+                 if let Some(binding) =
+                     crate::input::resolve_direct_binding(&self.config.keybinds.keybinds, key)
+                 {
+@@ -932,6 +941,47 @@ impl ClientShellState {
+         }
+     }
+ 
++    /// A `focus_agent` digit typed within `AGENT_NUMBER_WINDOW` of the previous one extends
++    /// the number (2 then 2 is agent 22); `0` only extends. Returns the agent index to focus.
++    pub(super) fn typed_agent_index(&mut self, key: &crate::input::TerminalKey) -> Option<usize> {
++        use crate::input::{KeybindAction, KeybindMatch};
++        const AGENT_NUMBER_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
++        if key.kind != KeyEventKind::Press {
++            return None;
++        }
++        let digit = match crate::input::resolve_direct_binding(&self.config.keybinds.keybinds, key)
++        {
++            Some(KeybindMatch::Action(KeybindAction::FocusAgent(index))) => index + 1,
++            _ if key.code == KeyCode::Char('0') && self.agent_number.is_some() => {
++                let modifiers = crate::config::normalize_key_combo((key.code, key.modifiers)).1;
++                let zero_matches = self.config.keybinds.keybinds.focus_agent.iter().any(|binding| {
++                    binding.trigger.is_direct()
++                        && crate::config::normalize_key_combo(binding.trigger.combo()).1
++                            == modifiers
++                });
++                if !zero_matches {
++                    return None;
++                }
++                0
++            }
++            _ => return None,
++        };
++        let count = super::aggregate_navigation::online_agent_targets(
++            &self.endpoints,
++            &self.active_endpoint_id,
++            self.config.agent_panel_sort,
++        )
++        .len();
++        let extended = self
++            .agent_number
++            .filter(|(_, at)| at.elapsed() < AGENT_NUMBER_WINDOW)
++            .map(|(number, _)| number * 10 + digit)
++            .filter(|number| *number <= count);
++        let number = extended.or((digit > 0).then_some(digit))?;
++        self.agent_number = Some((number, std::time::Instant::now()));
++        Some(number - 1)
++    }
++
+     fn cancel_navigate(&mut self, outcome: &mut ClientShellInput) {
+         self.mode = self.copy_or_terminal_mode();
+         self.navigate_workspace_id = None;
+diff --git a/src/client/shell/state.rs b/src/client/shell/state.rs
+index 5a732920..81660ab1 100644
+--- a/src/client/shell/state.rs
++++ b/src/client/shell/state.rs
+@@ -947,6 +947,8 @@ pub(crate) struct ClientShellState {
+     pub(super) visible_notification: Option<ClientVisibleNotification>,
+     pub(super) queued_notifications: VecDeque<ClientVisibleNotification>,
+     pub(super) endpoint_notice_seen: HashSet<ClientEndpointNoticeKey>,
++    /// Agent number typed so far with the `focus_agent` keys, for multi-digit jumps.
++    pub(super) agent_number: Option<(usize, std::time::Instant)>,
+     pub(super) visible_endpoint_notice: Option<ClientVisibleEndpointNotice>,
+     pub(super) outer_focused: Option<bool>,
+     pub(super) ascii_input_source_active: bool,
+@@ -1115,6 +1117,7 @@ impl ClientShellState {
+             visible_notification: None,
+             queued_notifications: VecDeque::new(),
+             endpoint_notice_seen: HashSet::new(),
++            agent_number: None,
+             visible_endpoint_notice: None,
+             outer_focused: None,
+             ascii_input_source_active: false,
+diff --git a/src/client/shell/tests/agents_worktrees_notifications.rs b/src/client/shell/tests/agents_worktrees_notifications.rs
+index b8f54748..fd2d9cd1 100644
+--- a/src/client/shell/tests/agents_worktrees_notifications.rs
++++ b/src/client/shell/tests/agents_worktrees_notifications.rs
+@@ -1730,3 +1730,53 @@ fn next_and_previous_agent_step_through_sub_agents_of_the_focused_pane() {
+         );
+     }
+ }
++
++#[test]
++fn focus_agent_digits_typed_quickly_form_one_number() {
++    let mut projected = snapshot();
++    projected.agents = (1..=12)
++        .map(|number| ClientShellAgent {
++            pane_id: format!("pane_1#{number}"),
++            workspace_id: "ws_1".into(),
++            tab_id: "tab_1".into(),
++            name: Some(format!("agent {number}")),
++            display_agent: None,
++            agent: Some("claude".into()),
++            title: None,
++            terminal_title: None,
++            terminal_title_stripped: None,
++            agent_status: AgentStatus::Idle,
++            state_change_seq: number,
++            state_labels: Vec::new(),
++            tokens: Vec::new(),
++            focused: false,
++        })
++        .collect();
++    let mut config = Config::default();
++    config.keys.focus_agent = crate::config::BindingConfig::one("ctrl+1..9");
++    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
++    state.set_snapshot(Box::new(projected));
++    let ctrl = |digit| {
++        crate::input::TerminalKey::new(KeyCode::Char(digit), KeyModifiers::CONTROL)
++    };
++
++    assert_eq!(state.typed_agent_index(&ctrl('0')), None);
++    assert_eq!(state.typed_agent_index(&ctrl('1')), Some(0));
++    assert_eq!(state.typed_agent_index(&ctrl('2')), Some(11));
++    // 122 is past the last agent, so 2 starts a new number.
++    assert_eq!(state.typed_agent_index(&ctrl('2')), Some(1));
++    // 20 is past the last agent too, and 0 alone is not an agent.
++    assert_eq!(state.typed_agent_index(&ctrl('0')), None);
++    assert_eq!(state.typed_agent_index(&ctrl('1')), Some(0));
++    assert_eq!(state.typed_agent_index(&ctrl('0')), Some(9));
++    assert_eq!(
++        state.typed_agent_index(&crate::input::TerminalKey::new(
++            KeyCode::Char('1'),
++            KeyModifiers::empty()
++        )),
++        None
++    );
++
++    state.agent_number = Some((1, std::time::Instant::now() - std::time::Duration::from_secs(3)));
++    assert_eq!(state.typed_agent_index(&ctrl('2')), Some(1));
++}
 -- 
 2.56.1
 

@@ -5,5 +5,5 @@ onboarding = false
 version_check = false
 
 [keys]
-# Ctrl+N jumps to agent N in the agents sidebar (rows are numbered).
+# Ctrl+N jumps to agent N in the agents sidebar (rows are numbered); for 22 press Ctrl+2 twice within 2s.
 focus_agent = "ctrl+1..9"
