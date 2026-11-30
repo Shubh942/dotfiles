@@ -1,7 +1,7 @@
 From f26a35214eb431fb6206e200dfd14649999b19a9 Mon Sep 17 00:00:00 2001
 From: Shubh Mehta <shubhmehta942@gmail.com>
 Date: Thu, 19 Nov 2026 13:46:58 +0530
-Subject: [PATCH 1/6] zellij slots: sub-agents, working spinner, zellij focus
+Subject: [PATCH 1/7] zellij slots: sub-agents, working spinner, zellij focus
  sync, restore after reboot
 
 ---
@@ -1298,7 +1298,7 @@ index 3fd45fca..43732a1c 100644
 From a29d6d63049187f2496b10a76b696e73e091f7e2 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:14:08 +0530
-Subject: [PATCH 2/6] agent resume: set HERDR_RESUMING=1 in the shell the
+Subject: [PATCH 2/7] agent resume: set HERDR_RESUMING=1 in the shell the
  resume command is typed into
 
 So a shell rc that auto-starts something (zellij) can skip it there.
@@ -1330,7 +1330,7 @@ index f088138c..21b6a3fe 100644
 From 9cad31de9fa0784a78a49cb9e77e7ea7c61af32a Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:48:20 +0530
-Subject: [PATCH 3/6] Next/previous agent: step from the focused sub-agent
+Subject: [PATCH 3/7] Next/previous agent: step from the focused sub-agent
 
 Sub-agents are listed as pane#slot, so matching the focused pane id never
 found the current one and the keys always jumped to the first or last agent.
@@ -1425,7 +1425,7 @@ index df09f464..18d369d3 100644
 From f035d87038a07d9bacac41fd5c542c7ecb459634 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 02:56:36 +0530
-Subject: [PATCH 4/6] Sidebar: highlight finished agents until looked at
+Subject: [PATCH 4/7] Sidebar: highlight finished agents until looked at
 
 A finished, unseen agent row gets a teal bar and name. The focused
 zellij slot counts as seen when its pane is on screen, both when it
@@ -1565,7 +1565,7 @@ index e9229052..277e0a4c 100644
 From 9a853477b45dad2f8a7a958789d2172841faf766 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 03:34:55 +0530
-Subject: [PATCH 5/6] Agent list: a pane hosting sub-agents is listed through
+Subject: [PATCH 5/7] Agent list: a pane hosting sub-agents is listed through
  them only
 
 After a live handoff the pane keeps the agent label from its reported
@@ -1655,7 +1655,7 @@ index 888eb37e..92519a42 100644
 From edbb2a974e74933b2dd135ffc79eefee9e1d1db4 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Mon, 30 Nov 2026 13:28:35 +0530
-Subject: [PATCH 6/6] Client: keep the server's done status for sub-agents
+Subject: [PATCH 6/7] Client: keep the server's done status for sub-agents
 
 The client re-derives done from completions it observes per pane, and
 sub-agents never appear in those, so every finished zellij Claude was
@@ -1698,6 +1698,110 @@ index 1ebcd35d..b575b4f2 100644
      #[test]
      fn first_snapshot_establishes_an_idle_baseline_without_server_seen_authority() {
          let mut presentation = EndpointAgentPresentation::default();
+-- 
+2.56.1
+
+
+From ceb3d19d5c6a053745d8a9dc43b76f1c7ca385a1 Mon Sep 17 00:00:00 2001
+From: "shubh.m@even.in" <shubhmehta942@gmail.com>
+Date: Mon, 30 Nov 2026 22:52:58 +0530
+Subject: [PATCH 7/7] Agent sidebar: number each row by its focus_agent index
+
+The number matches the indexed focus_agent binding, so a row can be
+jumped to directly.
+---
+ src/client/shell/agent_sidebar.rs             | 19 ++++++++++++++++---
+ src/client/shell/endpoint_agents.rs           |  4 +++-
+ .../tests/agents_worktrees_notifications.rs   |  5 +++--
+ 3 files changed, 22 insertions(+), 6 deletions(-)
+
+diff --git a/src/client/shell/agent_sidebar.rs b/src/client/shell/agent_sidebar.rs
+index 75a4b17a..d0da10c0 100644
+--- a/src/client/shell/agent_sidebar.rs
++++ b/src/client/shell/agent_sidebar.rs
+@@ -15,6 +15,8 @@ pub(super) struct AgentRow {
+     pub(super) status: crate::api::schema::AgentStatus,
+     pub(super) focused: bool,
+     pub(super) rows: Vec<Vec<crate::ui::ResolvedToken>>,
++    /// Position in the list, as used by the `focus_agent` keys (1-based).
++    pub(super) number: Option<usize>,
+ }
+ 
+ pub(super) fn ordered_agent_pane_ids(
+@@ -241,7 +243,12 @@ pub(super) fn agent_rows(
+ ) -> Vec<AgentRow> {
+     ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
+         .into_iter()
+-        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine))
++        .enumerate()
++        .filter_map(|(index, pane_id)| {
++            let mut row = agent_row(snapshot, &pane_id, config, machine)?;
++            row.number = Some(index + 1);
++            Some(row)
++        })
+         .collect()
+ }
+ 
+@@ -315,6 +322,7 @@ pub(super) fn agent_row(
+         status: agent.agent_status,
+         focused: agent.focused,
+         rows,
++        number: None,
+     })
+ }
+ 
+@@ -358,9 +366,14 @@ pub(super) fn render_agent_row(
+     } else {
+         row.rows.clone()
+     };
++    let number = row.number.map(|number| format!("{number:>2} "));
++    let lead = number.as_ref().map_or(1, String::len);
+     for (index, tokens) in rows.iter().take(rect.height as usize).enumerate() {
+-        let indent = if index == 0 { 1 } else { 3 };
+-        let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
++        let indent = if index == 0 { lead } else { lead + 2 };
++        let mut spans = match (&number, index) {
++            (Some(number), 0) => vec![ratatui::text::Span::styled(number.clone(), secondary)],
++            _ => vec![ratatui::text::Span::raw(" ".repeat(indent))],
++        };
+         spans.extend(crate::ui::resolved_token_spans(
+             tokens,
+             icon,
+diff --git a/src/client/shell/endpoint_agents.rs b/src/client/shell/endpoint_agents.rs
+index b56b41fa..62cdf9c0 100644
+--- a/src/client/shell/endpoint_agents.rs
++++ b/src/client/shell/endpoint_agents.rs
+@@ -162,10 +162,12 @@ fn agent_rows(
+         config.agent_panel_sort,
+     )
+     .into_iter()
+-    .filter_map(|row| {
++    .enumerate()
++    .filter_map(|(index, row)| {
+         let key = (row.endpoint.endpoint_id.clone(), row.agent.pane_id.clone());
+         let mut agent = rendered_rows.remove(&key)?;
+         agent.focused &= row.endpoint.endpoint_id == active_endpoint_id;
++        agent.number = Some(index + 1);
+         Some(EndpointAgentRow {
+             endpoint_id: row.endpoint.endpoint_id.clone(),
+             machine_label: row.endpoint.label.to_owned(),
+diff --git a/src/client/shell/tests/agents_worktrees_notifications.rs b/src/client/shell/tests/agents_worktrees_notifications.rs
+index 18d369d3..b8f54748 100644
+--- a/src/client/shell/tests/agents_worktrees_notifications.rs
++++ b/src/client/shell/tests/agents_worktrees_notifications.rs
+@@ -722,9 +722,10 @@ fn agent_sidebar_honors_priority_symbols_tokens_and_stable_hits() {
+         })
+         .collect::<Vec<_>>()
+         .join("\n");
+-    assert!(text.contains("× needs input"), "frame: {text}");
++    assert!(text.contains(" 1 × needs input"), "frame: {text}");
++    assert!(text.contains(" 2 ○ idle"), "frame: {text}");
+     assert!(text.contains("pi two"), "frame: {text}");
+-    assert!(text.contains("waiting for"), "frame: {text}");
++    assert!(text.contains("waiting fo"), "frame: {text}");
+     assert_eq!(
+         state
+             .hits
 -- 
 2.56.1
 

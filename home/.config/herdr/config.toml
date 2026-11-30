@@ -3,3 +3,7 @@ onboarding = false
 [update]
 # Patched build (~/src/herdr, branch zellij-slots): don't offer updates that would replace it.
 version_check = false
+
+[keys]
+# Ctrl+N jumps to agent N in the agents sidebar (rows are numbered).
+focus_agent = "ctrl+1..9"
