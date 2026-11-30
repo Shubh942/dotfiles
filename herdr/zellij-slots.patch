@@ -1,7 +1,7 @@
 From f26a35214eb431fb6206e200dfd14649999b19a9 Mon Sep 17 00:00:00 2001
 From: Shubh Mehta <shubhmehta942@gmail.com>
 Date: Thu, 19 Nov 2026 13:46:58 +0530
-Subject: [PATCH 1/5] zellij slots: sub-agents, working spinner, zellij focus
+Subject: [PATCH 1/6] zellij slots: sub-agents, working spinner, zellij focus
  sync, restore after reboot
 
 ---
@@ -1298,7 +1298,7 @@ index 3fd45fca..43732a1c 100644
 From a29d6d63049187f2496b10a76b696e73e091f7e2 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:14:08 +0530
-Subject: [PATCH 2/5] agent resume: set HERDR_RESUMING=1 in the shell the
+Subject: [PATCH 2/6] agent resume: set HERDR_RESUMING=1 in the shell the
  resume command is typed into
 
 So a shell rc that auto-starts something (zellij) can skip it there.
@@ -1330,7 +1330,7 @@ index f088138c..21b6a3fe 100644
 From 9cad31de9fa0784a78a49cb9e77e7ea7c61af32a Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Thu, 26 Nov 2026 15:48:20 +0530
-Subject: [PATCH 3/5] Next/previous agent: step from the focused sub-agent
+Subject: [PATCH 3/6] Next/previous agent: step from the focused sub-agent
 
 Sub-agents are listed as pane#slot, so matching the focused pane id never
 found the current one and the keys always jumped to the first or last agent.
@@ -1425,7 +1425,7 @@ index df09f464..18d369d3 100644
 From f035d87038a07d9bacac41fd5c542c7ecb459634 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 02:56:36 +0530
-Subject: [PATCH 4/5] Sidebar: highlight finished agents until looked at
+Subject: [PATCH 4/6] Sidebar: highlight finished agents until looked at
 
 A finished, unseen agent row gets a teal bar and name. The focused
 zellij slot counts as seen when its pane is on screen, both when it
@@ -1565,7 +1565,7 @@ index e9229052..277e0a4c 100644
 From 9a853477b45dad2f8a7a958789d2172841faf766 Mon Sep 17 00:00:00 2001
 From: "shubh.m@even.in" <shubhmehta942@gmail.com>
 Date: Sun, 29 Nov 2026 03:34:55 +0530
-Subject: [PATCH 5/5] Agent list: a pane hosting sub-agents is listed through
+Subject: [PATCH 5/6] Agent list: a pane hosting sub-agents is listed through
  them only
 
 After a live handoff the pane keeps the agent label from its reported
@@ -1648,6 +1648,56 @@ index 888eb37e..92519a42 100644
 +        assert_eq!(slots, vec![Some("0".to_string()), Some("1".to_string())]);
 +    }
  }
+-- 
+2.56.1
+
+
+From edbb2a974e74933b2dd135ffc79eefee9e1d1db4 Mon Sep 17 00:00:00 2001
+From: "shubh.m@even.in" <shubhmehta942@gmail.com>
+Date: Mon, 30 Nov 2026 13:28:35 +0530
+Subject: [PATCH 6/6] Client: keep the server's done status for sub-agents
+
+The client re-derives done from completions it observes per pane, and
+sub-agents never appear in those, so every finished zellij Claude was
+shown as idle. The server already tracks seen for sub-agents.
+---
+ src/client/shell/endpoint_agent_state.rs | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/src/client/shell/endpoint_agent_state.rs b/src/client/shell/endpoint_agent_state.rs
+index 1ebcd35d..b575b4f2 100644
+--- a/src/client/shell/endpoint_agent_state.rs
++++ b/src/client/shell/endpoint_agent_state.rs
+@@ -162,6 +162,10 @@ impl EndpointAgentPresentation {
+     }
+ 
+     fn projected_status(&self, agent: &ClientShellAgent) -> AgentStatus {
++        // The server tracks seen for sub-agents (`pane#slot`) and reports Done itself.
++        if crate::terminal::split_sub_agent_target_id(&agent.pane_id).is_some() {
++            return agent.agent_status;
++        }
+         match agent.agent_status {
+             AgentStatus::Idle | AgentStatus::Done => {
+                 if self.seen(agent) {
+@@ -273,6 +277,18 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn sub_agents_keep_the_server_done_status() {
++        let mut presentation = EndpointAgentPresentation::default();
++        let mut snapshot = snapshot(AgentStatus::Done, 4, 1);
++        snapshot.agents[0].pane_id = "agent-pane#2".into();
++
++        presentation.project_snapshot(&mut snapshot);
++        assert_eq!(snapshot.agents[0].agent_status, AgentStatus::Done);
++        presentation.acknowledge_surface(&mut snapshot, &surface(1), Some(true));
++        assert_eq!(snapshot.agents[0].agent_status, AgentStatus::Done);
++    }
++
+     #[test]
+     fn first_snapshot_establishes_an_idle_baseline_without_server_seen_authority() {
+         let mut presentation = EndpointAgentPresentation::default();
 -- 
 2.56.1
 
